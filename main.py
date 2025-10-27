@@ -1,5 +1,5 @@
 import numpy as np
-import sys, pygame, time, countapi
+import sys, pygame, time, math, countapi
 pygame.init()
 
 # Sizes
@@ -73,6 +73,82 @@ def registerClick(pos):
 	else:
 		return (-1, -1)
 
+#converting key into segments
+def key_encode(a_key):
+	a_enc =  list(map(int,a_key.encode("ascii")))
+	a_sep = []
+
+	# divid string into list of lists containing maximum 4 characters each
+	for i in range(int(math.ceil(len(a_enc)/4))):
+		a_sep.append(a_enc[i*4:(i+1)*4:])
+	l = []
+
+	# projecting characters from the lists on int
+	for seg in a_sep:
+		seg_s = 0
+		for elem in seg:
+			seg_s <<= 8
+			seg_s += elem
+		l.append(seg_s)
+	return l
+
+#converting key back from the segmets into a key
+def seg_to_num(segments):
+	l_n = []
+	for num in segments:
+		temp = []
+		for _ in range(4):
+			temp.insert(0,num&255)
+			num>>=8
+			if(num == 0): break
+		l_n.extend(temp)
+	return "".join(map(chr,l_n))
+
+#Pairing from player 1 side
+def p1_pair(admin_key,id):
+	print(admin_key)
+	print("pairing")
+	i = 0
+	pr_t = 0
+	enc_k = key_encode(admin_key) 
+	while i <= len(enc_k):
+		time.sleep(1)
+		# check if second player got the signal
+		if(pr_t == countapi.getVal(id)-1):
+			
+			if(i < len(enc_k)):
+				pr_t = enc_k[i]
+			#Changes value the next part of the key
+			countapi.setVal(id,pr_t,admin_key)
+			i += 1
+	# informs second client about the end of transfer
+	countapi.setVal(id,0,admin_key)
+	print("finished pairing")
+	return True
+
+
+# Pairing second client
+def p2_pair(id):
+	print("pairing")
+	pr_t = 1
+	segments = []
+	# informs first client, that second awaits transfer
+	countapi.increase(id)
+	while pr_t != 0:
+		time.sleep(3)
+		this_t = countapi.getVal(id)
+		# check if the first advenced to the next value
+		if(this_t != pr_t):
+			# Check if the first player ended transfer
+			if(this_t == 0): break
+			countapi.increase(id)
+			segments.append(this_t)
+			pr_t = this_t+1
+		
+	a_key = seg_to_num(segments)
+	print("finished pairing")
+	return (True,a_key)
+
 # Check win
 def checkWin(input):
 	result = 3
@@ -93,8 +169,9 @@ def checkWin(input):
 while True:
 	# Menu
 	choice = input("Create / Join / Quit: ").lower()
+	connected = False
 	if choice == 'create':
-		id = countapi.createGame()
+		id, a_key = countapi.createGame()
 		turn = True
 		playerId = 1
 	elif choice == 'join':
@@ -106,6 +183,12 @@ while True:
 	else:
 		print("Couldn't recognize command \'" + choice + "\'")
 		continue
+	
+	if(connected == False):
+		if(playerId == 1):
+			connected = p1_pair(a_key,id)
+		else:
+			connected, a_key = p2_pair(id)
 
 	# Play
 	while True:
@@ -118,7 +201,7 @@ while True:
 					click = registerClick(pygame.mouse.get_pos())
 					if click != (-1, -1) and grid[click[1], click[0]] == 0:
 						grid[click[1], click[0]] = playerId
-						countapi.setGrid(id, grid)
+						countapi.setGrid(id, grid,a_key)
 						previous_grid = grid
 						turn = False
 
